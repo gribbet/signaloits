@@ -27,8 +27,8 @@
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
-    "@gribbet/vite-config": "1.0.5",
-    "vite-plus": "1.1.0"
+    "@gribbet/vite-config": "1.0.7",
+    "vite-plus": "1.9.0"
   },
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@1.1.0"
