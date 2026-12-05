@@ -2,6 +2,10 @@ const SIGNAL: unique symbol = Symbol.for("signaloits/signal");
 
 export type Signal<T> = (() => T) & { [SIGNAL]: true };
 
+export type Setter<T> = (
+  value: Exclude<T, (...args: never[]) => unknown> | ((current: T) => T),
+) => void;
+
 export type MaybeSignal<T> = T | Signal<T>;
 
 export type Properties<T> = {
@@ -49,9 +53,7 @@ const enqueue = (effects: Set<Effect>) => {
   flush();
 };
 
-export const signal = <T>(
-  value: T,
-): readonly [Signal<T>, (value: T) => void] => {
+export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
   const subscribers = new Set<Effect>();
 
   const getter = (() => {
@@ -65,7 +67,11 @@ export const signal = <T>(
 
   getter[SIGNAL] = true;
 
-  const setter = (newValue: T) => {
+  const setter = (update: T | ((current: T) => T)) => {
+    const newValue =
+      typeof update === "function"
+        ? (update as (current: T) => T)(value)
+        : update;
     if (Object.is(value, newValue)) return;
     value = newValue;
     enqueue(subscribers);
@@ -106,7 +112,10 @@ export const effect = (f: () => void): void => {
 
 export const derived = <T>(f: () => T): Signal<T> => {
   const [value, setValue] = signal<T>(undefined as T);
-  effect(() => setValue(f()));
+  effect(() => {
+    const next = f();
+    setValue(() => next);
+  });
   return value;
 };
 
@@ -161,7 +170,7 @@ export const resolve = <T>(value: MaybeSignal<T>): T =>
   typeof value === "function" && SIGNAL in value ? value() : value;
 
 const sameArray = <T>(a: readonly T[], b: readonly T[]) =>
-  a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+  a.length === b.length && a.every((_, i) => Object.is(_, b[i]));
 
 export const properties = <T extends object>(
   item: MaybeSignal<T>,
@@ -191,7 +200,7 @@ export const map = <T, U>(
     const [value, setValue] = signal(item);
     return root(dispose => ({
       value: mapper(value),
-      setValue,
+      setValue: (_: T) => setValue(() => _),
       dispose,
     }));
   };
