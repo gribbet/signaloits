@@ -22,8 +22,10 @@ type Effect = Owner & {
 
 let currentOwner: Owner | undefined = undefined;
 let currentListener: Effect | undefined = undefined;
-let currentSources: Set<Effect>[] | undefined = undefined;
-let queue: Set<Effect> | undefined = undefined;
+let currentSources: Effect[][] | undefined = undefined;
+const queue: Effect[] = [];
+let queueIndex = 0;
+let queuing = false;
 
 const dispose = ({ cleanups }: Owner) => {
   if (cleanups.length === 0) return;
@@ -31,37 +33,35 @@ const dispose = ({ cleanups }: Owner) => {
 };
 
 const flush = () => {
-  const pending = queue;
-  if (!pending) return;
-
   try {
-    pending.forEach(effect => {
-      pending.delete(effect);
-      effect.run();
-    });
+    while (queueIndex < queue.length) {
+      const effect = queue[queueIndex++];
+      effect?.run();
+    }
   } finally {
-    queue = undefined;
+    queue.length = 0;
+    queueIndex = 0;
+    queuing = false;
   }
 };
 
-const enqueue = (effects: Set<Effect>) => {
-  if (queue) {
-    const pending = queue;
-    effects.forEach(_ => pending.add(_));
-    return;
-  }
-
-  queue = new Set(effects);
+const enqueue = (effects: Effect[]) => {
+  if (effects.length === 0) return;
+  effects.forEach(effect => {
+    if (!queue.includes(effect, queueIndex)) queue.push(effect);
+  });
+  if (queuing) return;
+  queuing = true;
   flush();
 };
 
 const cell = <T>(value: T): readonly [Signal<T>, (next: T) => void] => {
-  const subscribers = new Set<Effect>();
+  const subscribers: Effect[] = [];
 
   const get = (() => {
     const listener = currentListener;
-    if (listener && !subscribers.has(listener)) {
-      subscribers.add(listener);
+    if (listener && !subscribers.includes(listener)) {
+      subscribers.push(listener);
       currentSources?.push(subscribers);
     }
     return value;
@@ -93,11 +93,11 @@ export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
 };
 
 export const effect = (f: () => void): void => {
-  const sources: Set<Effect>[] = [];
+  const sources: Effect[][] = [];
 
   const cleanup = () => {
-    for (let i = 0; i < sources.length; i++) sources[i]!.delete(effect);
-    sources.length = 0;
+    let subscribers: Effect[] | undefined;
+    while ((subscribers = sources.pop())) remove(subscribers, effect);
   };
 
   const run = () => {
@@ -126,7 +126,8 @@ export const effect = (f: () => void): void => {
   };
 
   defer(() => {
-    queue?.delete(effect);
+    const index = queue.indexOf(effect, queueIndex);
+    if (index !== -1) queue.splice(index, 1);
     cleanup();
     dispose(effect);
   });
@@ -143,9 +144,9 @@ export const derived = <T>(f: () => T): Signal<T> => {
 export const $: typeof derived = derived;
 
 export const batch = (f: () => void): void => {
-  if (queue) return f();
+  if (queuing) return f();
 
-  queue = new Set();
+  queuing = true;
   try {
     return f();
   } finally {
@@ -272,4 +273,11 @@ export const when = <T, U extends T, V>(
     const [value] = result();
     return value;
   });
+};
+
+const remove = <T>(list: T[], item: T) => {
+  const index = list.indexOf(item);
+  if (index === -1) return;
+  const last = list.pop();
+  if (last !== undefined && index < list.length) list[index] = last;
 };
