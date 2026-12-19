@@ -55,10 +55,10 @@ const enqueue = (effects: Set<Effect>) => {
   flush();
 };
 
-export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
+const cell = <T>(value: T): readonly [Signal<T>, (next: T) => void] => {
   const subscribers = new Set<Effect>();
 
-  const getter = (() => {
+  const get = (() => {
     const listener = currentListener;
     if (listener && !subscribers.has(listener)) {
       subscribers.add(listener);
@@ -67,19 +67,29 @@ export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
     return value;
   }) as Signal<T>;
 
-  getter[SIGNAL] = true;
+  get[SIGNAL] = true;
 
-  const setter = (update: T | ((current: T) => T)) => {
-    const newValue =
-      typeof update === "function"
-        ? (update as (current: T) => T)(value)
-        : update;
-    if (Object.is(value, newValue)) return;
-    value = newValue;
+  const set = (next: T) => {
+    if (Object.is(value, next)) return;
+    value = next;
     enqueue(subscribers);
   };
 
-  return [getter, setter];
+  return [get, set];
+};
+
+export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
+  const [get, set] = cell(value);
+
+  const setter: Setter<T> = update => {
+    set(
+      typeof update === "function"
+        ? (update as (current: T) => T)(untrack(get))
+        : update,
+    );
+  };
+
+  return [get, setter];
 };
 
 export const effect = (f: () => void): void => {
@@ -125,11 +135,8 @@ export const effect = (f: () => void): void => {
 };
 
 export const derived = <T>(f: () => T): Signal<T> => {
-  const [value, setValue] = signal<T>(undefined as T);
-  effect(() => {
-    const next = f();
-    setValue(() => next);
-  });
+  const [value, setValue] = cell<T>(undefined as T);
+  effect(() => setValue(f()));
   return value;
 };
 
@@ -211,10 +218,10 @@ export const map = <T, U>(
   };
 
   const createEntry = (item: T): Entry => {
-    const [value, setValue] = signal(item);
+    const [value, setValue] = cell(item);
     return root(dispose => ({
       value: mapper(value),
-      setValue: (_: T) => setValue(() => _),
+      setValue,
       dispose,
     }));
   };
