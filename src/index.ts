@@ -26,6 +26,7 @@ let currentSources: Set<Effect>[] | undefined = undefined;
 let queue: Set<Effect> | undefined = undefined;
 
 const dispose = ({ cleanups }: Owner) => {
+  if (cleanups.length === 0) return;
   cleanups.splice(0).forEach(_ => _());
 };
 
