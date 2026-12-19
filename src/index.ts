@@ -22,6 +22,7 @@ type Effect = Owner & {
 
 let currentOwner: Owner | undefined = undefined;
 let currentListener: Effect | undefined = undefined;
+let currentSources: Set<Effect>[] | undefined = undefined;
 let queue: Set<Effect> | undefined = undefined;
 
 const dispose = ({ cleanups }: Owner) => {
@@ -60,7 +61,7 @@ export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
     const listener = currentListener;
     if (listener && !subscribers.has(listener)) {
       subscribers.add(listener);
-      defer(() => subscribers.delete(listener));
+      currentSources?.push(subscribers);
     }
     return value;
   }) as Signal<T>;
@@ -81,19 +82,30 @@ export const signal = <T>(value: T): readonly [Signal<T>, Setter<T>] => {
 };
 
 export const effect = (f: () => void): void => {
+  const sources: Set<Effect>[] = [];
+
+  const cleanup = () => {
+    for (let i = 0; i < sources.length; i++) sources[i]!.delete(effect);
+    sources.length = 0;
+  };
+
   const run = () => {
+    cleanup();
     dispose(effect);
 
     const previousOwner = currentOwner;
     const previousListener = currentListener;
+    const previousSources = currentSources;
     currentOwner = effect;
     currentListener = effect;
+    currentSources = sources;
 
     try {
       f();
     } finally {
       currentOwner = previousOwner;
       currentListener = previousListener;
+      currentSources = previousSources;
     }
   };
 
@@ -104,6 +116,7 @@ export const effect = (f: () => void): void => {
 
   defer(() => {
     queue?.delete(effect);
+    cleanup();
     dispose(effect);
   });
 
